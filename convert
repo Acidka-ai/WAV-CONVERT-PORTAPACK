@@ -1,0 +1,3 @@
+#!/bin/sh
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec node -r "$DIR/yopta-register.js" "$DIR/convert.yopta" "$@"

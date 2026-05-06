@@ -1,0 +1,233 @@
+# йопта конвертер для портапака
+
+гыы fs = require("fs") нах
+гыы path = require("path") нах
+
+функция крякнуть(текст) жы
+  ксива.ошибка(текст) нах
+  process.exit(1) нах
+есть
+
+функция зажать(значение, минимум, максимум) жы
+  вилкойвглаз(значение < минимум) жы
+    верни минимум нах
+  есть
+
+  вилкойвглаз(значение > максимум) жы
+    верни максимум нах
+  есть
+
+  верни значение нах
+есть
+
+функция прочитатьЧанк(buffer, offset, size) жы
+  вилкойвглаз(offset + size > buffer.length) жы
+    крякнуть("WAV битый: чанк вылез за границы файла") нах
+  есть
+
+  верни buffer.subarray(offset, offset + size) нах
+есть
+
+функция прочитатьInt24LE(buffer, offset) жы
+  гыы значение = buffer[offset] | (buffer[offset + 1] << 8) | (buffer[offset + 2] << 16) нах
+
+  вилкойвглаз(значение & 0x800000) жы
+    значение |= 0xff000000 нах
+  есть
+
+  верни значение нах
+есть
+
+функция декодироватьСэмпл(buffer, offset, bitsPerSample, audioFormat) жы
+  вилкойвглаз(audioFormat === 3) жы
+    вилкойвглаз(bitsPerSample === 32) жы
+      верни зажать(buffer.readFloatLE(offset), -1, 1) нах
+    есть
+
+    вилкойвглаз(bitsPerSample === 64) жы
+      верни зажать(buffer.readDoubleLE(offset), -1, 1) нах
+    есть
+
+    крякнуть("Не поддержан float WAV с глубиной " + bitsPerSample) нах
+  есть
+
+  вилкойвглаз(bitsPerSample === 8) жы
+    верни (buffer.readUInt8(offset) - 128) / 128 нах
+  есть
+
+  вилкойвглаз(bitsPerSample === 16) жы
+    верни buffer.readInt16LE(offset) / 32768 нах
+  есть
+
+  вилкойвглаз(bitsPerSample === 24) жы
+    верни прочитатьInt24LE(buffer, offset) / 8388608 нах
+  есть
+
+  вилкойвглаз(bitsPerSample === 32) жы
+    верни buffer.readInt32LE(offset) / 2147483648 нах
+  есть
+
+  крякнуть("Не поддержана глубина WAV: " + bitsPerSample) нах
+есть
+
+функция разобратьWav(buffer) жы
+  вилкойвглаз(buffer.length < 44) жы
+    крякнуть("Файл слишком маленький, это не WAV") нах
+  есть
+
+  вилкойвглаз(buffer.toString("ascii", 0, 4) !== "RIFF" иличо buffer.toString("ascii", 8, 12) !== "WAVE") жы
+    крякнуть("Поддерживается только RIFF/WAVE") нах
+  есть
+
+  гыы offset = 12 нах
+  гыы fmt = пусто нах
+  гыы data = пусто нах
+
+  пока(offset + 8 <= buffer.length) жы
+    гыы chunkId = buffer.toString("ascii", offset, offset + 4) нах
+    гыы chunkSize = buffer.readUInt32LE(offset + 4) нах
+    гыы chunkStart = offset + 8 нах
+    гыы chunkData = прочитатьЧанк(buffer, chunkStart, chunkSize) нах
+
+    вилкойвглаз(chunkId === "fmt ") жы
+      вилкойвглаз(chunkSize < 16) жы
+        крякнуть("WAV битый: fmt слишком короткий") нах
+      есть
+
+      fmt = жы
+        audioFormat: chunkData.readUInt16LE(0),
+        channels: chunkData.readUInt16LE(2),
+        sampleRate: chunkData.readUInt32LE(4),
+        blockAlign: chunkData.readUInt16LE(12),
+        bitsPerSample: chunkData.readUInt16LE(14)
+      есть нах
+    есть
+
+    вилкойвглаз(chunkId === "data") жы
+      data = chunkData нах
+    есть
+
+    offset = chunkStart + chunkSize + (chunkSize % 2) нах
+  есть
+
+  вилкойвглаз(!fmt иличо !data) жы
+    крякнуть("В WAV не найден fmt или data чанк") нах
+  есть
+
+  вилкойвглаз(fmt.channels < 1) жы
+    крякнуть("Некорректное число каналов") нах
+  есть
+
+  вилкойвглаз(fmt.audioFormat !== 1 && fmt.audioFormat !== 3) жы
+    крякнуть("Поддерживается только PCM или IEEE float WAV") нах
+  есть
+
+  гыы bytesPerSample = Math.ceil(fmt.bitsPerSample / 8) нах
+  гыы frameCount = Math.floor(data.length / fmt.blockAlign) нах
+  гыы mono = новый Float32Array(frameCount) нах
+
+  для(гыы i = 0; i < frameCount; i += 1) жы
+    гыы frameOffset = i * fmt.blockAlign нах
+    гыы sum = 0 нах
+
+    для(гыы channel = 0; channel < fmt.channels; channel += 1) жы
+      гыы sampleOffset = frameOffset + channel * bytesPerSample нах
+      sum += декодироватьСэмпл(data, sampleOffset, fmt.bitsPerSample, fmt.audioFormat) нах
+    есть
+
+    mono[i] = зажать(sum / fmt.channels, -1, 1) нах
+  есть
+
+  верни жы
+    mono,
+    sampleRate: fmt.sampleRate,
+    channels: fmt.channels,
+    bitsPerSample: fmt.bitsPerSample,
+    audioFormat: fmt.audioFormat
+  есть нах
+есть
+
+функция ресэмплить(samples, inputRate, outputRate) жы
+  вилкойвглаз(samples.length === 0) жы
+    верни новый Float32Array(0) нах
+  есть
+
+  вилкойвглаз(inputRate === outputRate) жы
+    верни samples нах
+  есть
+
+  гыы outputLength = Math.max(1, Math.round(samples.length * outputRate / inputRate)) нах
+  гыы output = новый Float32Array(outputLength) нах
+
+  для(гыы i = 0; i < outputLength; i += 1) жы
+    гыы sourceIndex = i * inputRate / outputRate нах
+    гыы left = Math.floor(sourceIndex) нах
+    гыы right = Math.min(samples.length - 1, left + 1) нах
+    гыы mix = sourceIndex - left нах
+    гыы leftValue = samples[left] нах
+    гыы rightValue = samples[right] нах
+    output[i] = leftValue + (rightValue - leftValue) * mix нах
+  есть
+
+  верни output нах
+есть
+
+функция собратьWav8Mono(samples, sampleRate) жы
+  гыы dataSize = samples.length нах
+  гыы totalSize = 44 + dataSize нах
+  гыы output = Buffer.alloc(totalSize) нах
+
+  output.write("RIFF", 0, "ascii") нах
+  output.writeUInt32LE(totalSize - 8, 4) нах
+  output.write("WAVE", 8, "ascii") нах
+  output.write("fmt ", 12, "ascii") нах
+  output.writeUInt32LE(16, 16) нах
+  output.writeUInt16LE(1, 20) нах
+  output.writeUInt16LE(1, 22) нах
+  output.writeUInt32LE(sampleRate, 24) нах
+  output.writeUInt32LE(sampleRate, 28) нах
+  output.writeUInt16LE(1, 32) нах
+  output.writeUInt16LE(8, 34) нах
+  output.write("data", 36, "ascii") нах
+  output.writeUInt32LE(dataSize, 40) нах
+
+  для(гыы i = 0; i < samples.length; i += 1) жы
+    гыы sample = зажать(samples[i], -1, 1) нах
+    гыы byteValue = Math.round((sample * 0.5 + 0.5) * 255) нах
+    output[44 + i] = зажать(byteValue, 0, 255) нах
+  есть
+
+  верни output нах
+есть
+
+гыы аргументы = process.argv.slice(2) нах
+гыы путь = аргументы[0] нах
+
+вилкойвглаз(!путь иличо аргументы.длина === 0) жы
+  ксива.малява("Использование: ./convert <путь_к_wav>") нах
+  ксива.малява("Пример: ./convert ./MELLSTROY.wav") нах
+  process.exit(1) нах
+есть
+
+вилкойвглаз(!fs.existsSync(путь)) жы
+  крякнуть("Файл не найден: " + путь) нах
+есть
+
+гыы целеваяЧастота = 48000 нах
+гыы полныйПуть = path.resolve(путь) нах
+гыы распутье = path.parse(полныйПуть) нах
+гыы путьВыхода = path.join(распутье.dir, распутье.name + "_soundboard.wav") нах
+гыы входнойБуфер = fs.readFileSync(полныйПуть) нах
+гыы wav = разобратьWav(входнойБуфер) нах
+
+ксива.малява("исходник: " + wav.sampleRate + " Hz, " + wav.channels + " ch, " + wav.bitsPerSample + " bit") нах
+ксива.малява("делаю mono 48000 Hz 8-bit...") нах
+
+гыы моно48 = ресэмплить(wav.mono, wav.sampleRate, целеваяЧастота) нах
+гыы выходнойБуфер = собратьWav8Mono(моно48, целеваяЧастота) нах
+
+fs.writeFileSync(путьВыхода, выходнойБуфер) нах
+
+гыы размерКб = fs.statSync(путьВыхода).size / 1024 нах
+ксива.малява("готово: " + путьВыхода) нах
+ксива.малява("размер: " + размерКб.toFixed(1) + " KB") нах
